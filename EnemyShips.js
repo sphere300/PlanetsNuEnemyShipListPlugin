@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name          Planets.nu - Enemy Ship List Plugin
 // @namespace     kedalion/enemyShipList
-// @version       1.41
-// @date          2026-10-24
+// @version       1.42
+// @date          2026-12-06
 // @author        kedalion and sphere300
 // @description   NU dashboard plugin which tracks and lists all ships ever seen. The plugin automatically updates the list and let's you gather information on the enemy fleet.
 // @include       http://planets.nu/*
@@ -17,6 +17,7 @@
 
 /*
 Change log:
+1.42   Updated for the new NU dashboard. The Alien Ships menu item is built like the other menu items (icon, count, arrow, hover) and sits after Starbases again. The modern home screen gets an Alien ships card next to Planets, Starships and Starbases (the classic home screen keeps its icon tile). The view tabs use the new tab style of the Reports page. The mass history is shown again in the rebuilt hull info popup. [2026-12-06]
 1.41   Added a 'Build Predictor' tab. Records the scoreboard every turn and shows per player the changes in score, military score, warships and freighters, with the ships first seen each turn and a summary of the player's known and missing ships. A build estimate lists ship configurations that could explain a turn's military score change, tuned on complete games: it follows each race's usual fighters, sweepers and scouts in each phase of the game (opening, early, close to the ship limit), shows the starbase builds (starbase fighters, defense posts, loaded ammo) that make up the rest of the change, shows the starting build on turn 2 and lists every player's starting freighter until it is seen, lists the 5 likeliest configurations, none worth more than 1.25 times the military change, above a table of how often the estimate was right on complete games with the model version it was measured on, lets a configuration be stored as the predicted build, listed and counted with the ships seen but marked as predicted until a matching ship is seen, and stops at the ship limit (the manual build, which also takes starbase builds, still works). A manual build can be stored as a custom predicted build. The torpedoes loaded and laid as mines are judged by the launchers known, weighted by how much each type is used in complete games (low grade launchers are rarely loaded) and by how recently the ships were seen.
 1.40  Added a new feature to see the historical movement of enemy ships. You can filter by all, by player, or by ship. You can show the path range for specific time windows and fixed one issue with the origonal plugins icon
 1.39   Updated include for new URL [2018-12-22]
@@ -59,7 +60,7 @@ function wrapper() { // wrapper for injection
 		return;
 	}
 
-	var plugin_version = 1.41;
+	var plugin_version = 1.42;
 
 	//dashboard icon: black tile with a red ship, inlined so no external image is needed
 	var enemy_ships_icon = "data:image/svg+xml," + encodeURIComponent(
@@ -178,11 +179,31 @@ function wrapper() { // wrapper for injection
 			//console.log("LoadDashboard: plugin called.");
 
 			//add Link to Enemy Ship List to left Dashboard menu
-			var menu = document.getElementById("DashboardMenu").childNodes[2]; //insert after starships
-			//var menu = $("<ul></ul>").appendTo("#DashboardMenu");	//append to end in new section
-			//" + vgap.plugins["enemyShipListPlugin"].enemyShipList.length + "
-			$("<li style=\"color:#FF0000\">Alien Ships »</li>").tclick(function () { vgap.plugins["enemyShipListPlugin"].showEnemyShips(); }).appendTo(menu);
+			vgap.plugins["enemyShipListPlugin"].addDashboardMenuItem();
 			this.showEnemyShipFilter();
+		},
+
+		/**
+		 * Add 'Alien Ships' to the left dashboard menu, in the group of planets, starships and starbases. It is built
+		 * with the host's own menu item, so it has the same icon, count, arrow and hover as the items around it.
+		 * Safe to call again: the host rebuilds that group when its counts change.
+		 */
+		addDashboardMenuItem: function () {
+			var plugin = vgap.plugins["enemyShipListPlugin"];
+			$("#EnemyShipsMenuItem").remove();
+			var open = function () {
+				vgap.titleback.show();
+				plugin.showEnemyShips();
+			};
+			var summary = $("#SummaryLeft");
+			if (summary.length && $("#DashboardMenu .dashboard-link").length && vgap.dash.addLeftMenuItem) {
+				vgap.dash.addLeftMenuItem("Alien Ships", open, summary, plugin.alienShipsIcon, plugin.numEnemyShips + plugin.numAlliedShips);
+				summary.children("li").last().attr("id", "EnemyShipsMenuItem").find("i").first().css("color", plugin.alienShipsColor);
+			} else {
+				//older dashboard menu: plain text items
+				var menu = summary.length ? summary : $("#DashboardMenu").children().eq(2);
+				$("<li id='EnemyShipsMenuItem' style='color:#FF0000'>Alien Ships »</li>").tclick(open).appendTo(menu);
+			}
 		},
 
 		/**
@@ -199,30 +220,42 @@ function wrapper() { // wrapper for injection
 			//console.log("ShowSummary: plugin called.");
 
 			//insert Icon for Enemy Starship List on Home Screen
-			vgap.plugins["enemyShipListPlugin"].view = 6;
+			var plugin = vgap.plugins["enemyShipListPlugin"];
+			plugin.view = 6;
 
-			var node;
-			var summary_list;
+			var total = plugin.numEnemyShips + plugin.numAlliedShips;
+			var open = function () {
+				vgap.titleback.show();
+				plugin.showEnemyShips();
+			};
 
-			if (vgap.plugins["enemyShipListPlugin"].mobile_version) {
-				// console.log("ShowSummary for mobile ");
-				var summary_list = document.getElementById("TurnSummary");
-				node = document.createElement("span");
+			//modern home screen (Turn overview): a card like Planets, Starships and Starbases, before Military strength
+			var assets = $(".overview-assets", vgap.dash.content);
+			if (assets.length) {
+				var card = $("<button type='button' class='overview-metric' id='EnemyShipsMetric'/>").attr("title", "Alien Ships").on("click", open);
+				var name = $("<span class='metric-name'/>").text("Alien ships").appendTo(card);
+				$("<i aria-hidden='true'/>").addClass("fas fa-" + plugin.alienShipsIcon).css("color", plugin.alienShipsColor).prependTo(name);
+				$("<strong/>").text(total.toLocaleString()).appendTo(card);
+				$("<span class='metric-change'/>").text(plugin.numEnemyShips + " enemy, " + plugin.numAlliedShips + " allied").appendTo(card);
+				var last = assets.children().last();
+				if (assets.children().length > 1)
+					card.insertBefore(last);
+				else
+					card.appendTo(assets);
+				return;
 			}
-			else {
-				// console.log("ShowSummary for non-mobile");
-				var summary_list = document.getElementById("TurnSummary").childNodes[0];
-				node = document.createElement("li");
-			}
 
-			node.setAttribute("style", "color:#FF0000"); //#FF8000 //#DF0101");
-			node.innerHTML = "<div class=\"iconholder\"><img width=\"90\" height=\"90\" src=\"" + enemy_ships_icon + "\"/></div>" +
-				(vgap.plugins["enemyShipListPlugin"].numEnemyShips + vgap.plugins["enemyShipListPlugin"].numAlliedShips) +
-				" Alien Starships";
-			node.onclick = function () { vgap.plugins["enemyShipListPlugin"].showEnemyShips(); };
-
-			var starbase_entry = summary_list.children[4];
-			summary_list.insertBefore(node, starbase_entry);
+			//classic home screen: an icon tile like the host's, after starships
+			var summary_list = $("#TurnSummary");
+			if (summary_list.length == 0)
+				return;
+			var node = $("<span id='EnemyShipsSummary' style='color:#FF0000'><div class='iconholder'><img width='90' height='90' src='" + enemy_ships_icon + "'/></div>" +
+				total + " Alien Starships</span>").tclick(open);
+			var starbase_entry = summary_list.children().eq(4);
+			if (starbase_entry.length)
+				node.insertBefore(starbase_entry);
+			else
+				node.appendTo(summary_list);
 		},
 
 		/**
@@ -358,6 +391,8 @@ function wrapper() { // wrapper for injection
 		storage_path: "EnemyShipListPlugin.",
 		mobile_version: false,
 		menuactive: false,
+		alienShipsIcon: "jet-fighter",	//Font Awesome icon of the Alien Ships menu item and home screen card
+		alienShipsColor: "#FF0000",	//colour of that icon
 
 		//other variables
 		plugin_name: "EnemyShipListPlugin",
@@ -1336,19 +1371,29 @@ function wrapper() { // wrapper for injection
 			//if (view == null)
 			//	view = 6;
 
-			var filterMenu = $("<ul class='FilterMenu'></ul>").appendTo(vgap.dash.content);
-			$("<li " + (view == 6 ? "class='SelectedFilter'" : "") + ">Intel Overview</li>").tclick(function () { vgap.plugins["enemyShipListPlugin"].showEnemyShipsView(6); }).appendTo(filterMenu);
-			$("<li " + (view == 4 ? "class='SelectedFilter'" : "") + ">Complete</li>").tclick(function () { vgap.plugins["enemyShipListPlugin"].showEnemyShipsView(4); }).appendTo(filterMenu);
-			$("<li " + (view == 0 ? "class='SelectedFilter'" : "") + ">Other Players</li>").tclick(function () { vgap.plugins["enemyShipListPlugin"].showEnemyShipsView(0); }).appendTo(filterMenu);
-			$("<li " + (view == 1 ? "class='SelectedFilter'" : "") + ">Allies</li>").tclick(function () { vgap.plugins["enemyShipListPlugin"].showEnemyShipsView(1); }).appendTo(filterMenu);
-			$("<li " + (view == 2 ? "class='SelectedFilter'" : "") + ">Non-Allies</li>").tclick(function () { vgap.plugins["enemyShipListPlugin"].showEnemyShipsView(2); }).appendTo(filterMenu);
-			$("<li " + (view == 3 ? "class='SelectedFilter'" : "") + ">Single Players</li>").tclick(function () { vgap.plugins["enemyShipListPlugin"].showEnemyShipsView(3); }).appendTo(filterMenu);
-			$("<li " + (view == 8 ? "class='SelectedFilter'" : "") + ">Build Predictor</li>").tclick(function () { vgap.plugins["enemyShipListPlugin"].showEnemyShipsView(8); }).appendTo(filterMenu);
-			$("<li " + (view == 5 ? "class='SelectedFilter'" : "") + ">Configuration</li>").tclick(function () { vgap.plugins["enemyShipListPlugin"].showEnemyShipsView(5); }).appendTo(filterMenu);
-			$("<li " + (view == 7 ? "class='SelectedFilter'" : "") + ">Storage Stats</li>").tclick(function () { vgap.plugins["enemyShipListPlugin"].showEnemyShipsView(7); }).appendTo(filterMenu);
+			//view tabs, built like the host's tabs on the Reports, Planets and Starships pages (same classes, so same style)
+			var tabs = [
+				[6, "Intel Overview", "binoculars"],
+				[4, "Complete", "list"],
+				[0, "Other Players", "users"],
+				[1, "Allies", "handshake"],
+				[2, "Non-Allies", "skull-crossbones"],
+				[3, "Single Players", "user"],
+				[8, "Build Predictor", "chart-line"],
+				[5, "Configuration", "gear"],
+				[7, "Storage Stats", "database"]
+			];
+			var filterBar = $("<div class='dashboard-filters' role='group' aria-label='Alien ship views'/>").appendTo(vgap.dash.content);
+			tabs.forEach(function (tab) {
+				var button = $("<button type='button'/>").attr("aria-pressed", String(view == tab[0])).on("click", function () {
+					vgap.plugins["enemyShipListPlugin"].showEnemyShipsView(tab[0]);
+				}).appendTo(filterBar);
+				$("<i aria-hidden='true'/>").addClass("fas fa-" + tab[2]).appendTo(button);
+				$("<span/>").text(tab[1]).appendTo(button);
+			});
 
 
-			html += "<div class='DashPane' style='height:" + ($("#DashboardContent").height() - 30) + "px;'>";
+			html += "<div class='DashPane' style='height:" + ($("#DashboardContent").height() - 70) + "px;'>";
 
 			html += "<br><table border='0' width='100%'>";
 
@@ -3812,7 +3857,7 @@ function wrapper() { // wrapper for injection
 			if (changed > 0)
 				this.saveEnemyShipList();
 		},
-		massHistoryWidth: 110,	//width added to the hull info popup for the mass column
+		massHistoryWidth: 200,	//width added to the hull info popup for the mass column
 
 		/**
 		 * Add a column with the mass of the last massHistoryTurns turns to the right of the hull info popup, when it is
@@ -3823,6 +3868,29 @@ function wrapper() { // wrapper for injection
 			var screen = vgap.shipScreen;
 			if (!vgap.shipScreenOpen || !screen || !screen.ship || !hull || screen.ship.hullid != hull.id || this.isSharedPlayer(screen.ship.ownerid))
 				return;
+			//current popup: a section in the hull details flow, which then re-pages itself to fit the new height
+			var details = vgap.more.find("astra-hull-details");
+			if (details.length) {
+				var section = $("<div class='EnemyShipsMassHistory'></div>").html(this.massHistoryHtml(screen.ship.id));
+				var costs = details.find(".hull-costs");
+				if (costs.length) {
+					//line up with the Hull Cost section above it
+					section.css({
+						"box-sizing": "border-box",
+						"margin-left": costs.css("margin-left"), "padding-left": costs.css("padding-left"),
+						"margin-right": costs.css("margin-right"),
+						//keep a right margin like the left one, so the Cargo Analysis values do not touch the popup's edge
+						"padding-right": Math.max(parseFloat(costs.css("padding-right")) || 0, parseFloat(costs.css("padding-left")) || 0, 12) + "px"
+					});
+					section.insertAfter(costs);
+				}
+				else
+					section.appendTo(details.find(".hull-flow"));
+				if (typeof details[0].resize == "function")
+					details[0].resize();
+				return;
+			}
+			//older popup
 			var dock = vgap.more.find("#SpaceDock");
 			if (dock.length == 0)
 				return;
@@ -3830,7 +3898,7 @@ function wrapper() { // wrapper for injection
 			var inner = $("<div style='position:relative; flex:0 0 auto;'></div>").append(dock.children());
 			dock.css({ display: "flex", "align-items": "flex-start", gap: "10px" }).append(inner).append(this.massHistoryHtml(screen.ship.id));
 			if (!vgap.more.hasClass("MoreFullScreen"))
-				vgap.more.width(vgap.more.width() + this.massHistoryWidth);
+				vgap.more.width(vgap.more.width() + 2 * this.massHistoryWidth);
 		},
 
 		/**
@@ -3863,8 +3931,105 @@ function wrapper() { // wrapper for injection
 				if (mass != null)
 					prev = mass;
 			}
-			return "<div style='flex:0 0 " + (this.massHistoryWidth - 20) + "px; cursor:help;' title='" + this.tooltipText(transit.summary) + "'>" +
-				"<div class='DarkBar'>Mass:</div>" + cells + "</div>";
+			//mass history and cargo analysis side by side, sharing the popup's width (each at most massHistoryWidth - 20)
+			var column = "flex:1 1 0; min-width:0;";
+			return "<div style='display:flex; flex-wrap:nowrap; align-items:flex-start; gap:10px; width:100%; max-width:" + (2 * (this.massHistoryWidth - 20) + 10) + "px; cursor:help;'>" +
+				"<div style='" + column + "' title='" + this.tooltipText(transit.summary) + "'><div class='DarkBar'>Mass:</div>" + cells + "</div>" +
+				"<div style='" + column + "'>" + this.massBoundsHtml(listed, live, prev) + "</div></div>";
+		},
+
+		/**
+		 * Lightest mass a ship was seen with: its lightest mass kept, every mass in its history and its mass this turn
+		 * @return 		kt, null if never seen with a mass
+		 */
+		getLightestSeenMass: function (listed, live) {
+			var min = listed ? this.getMinSeenMass(listed) : null;
+			var history = (listed && listed.history) || {};
+			for (var key in history) {
+				if (history[key].m > 0)
+					min = min == null ? history[key].m : Math.min(min, history[key].m);
+			}
+			if (live && live.mass > 0 && !this.isPredictedTurn())
+				min = min == null ? live.mass : Math.min(min, live.mass);
+			return min;
+		},
+
+		/**
+		 * Lightest and heaviest empty mass (hull, beams and launchers, no fuel, cargo or ammo) a ship can have, where it
+		 * can weigh no more than the lightest mass it was seen with: beams and launchers not seen are tried with every
+		 * kind and count, and the outfits heavier than that mass are ruled out
+		 * @param ceiling	lightest mass seen, null for no limit
+		 * @return 		{min, max, ruledOut (true if heavier outfits were ruled out)}, null if the hull is unknown
+		 */
+		getEmptyMassBounds: function (ship, ceiling) {
+			var hull = vgap.getHull(ship.hullid);
+			if (!hull)
+				return null;
+			//the possible masses of one kind of weapon slot: as seen, else none up to every slot of any kind
+			var slotMasses = function (slots, id, count, lookup, list) {
+				if (!(slots > 0))
+					return [0];
+				var item = id > 0 && count > 0 ? lookup(id) : null;
+				if (item)
+					return [item.mass * count];
+				var masses = { 0: true };
+				for (var i = 0; i < list.length; i++) {
+					for (var n = 1; n <= slots; n++)
+						masses[(list[i].mass || 0) * n] = true;
+				}
+				return Object.keys(masses).map(Number);
+			};
+			var beams = slotMasses(hull.beams, parseInt(ship.beamid, 10), parseInt(ship.beams, 10), function (id) { return vgap.getBeam(id); }, vgap.beams || []);
+			var tubes = slotMasses(hull.launchers, parseInt(ship.torpedoid, 10), parseInt(ship.torps, 10), function (id) { return vgap.getTorpedo(id); }, vgap.torpedos || []);
+			var min = null, max = null, heaviest = null;
+			for (var b = 0; b < beams.length; b++) {
+				for (var t = 0; t < tubes.length; t++) {
+					var mass = hull.mass + beams[b] + tubes[t];
+					heaviest = heaviest == null ? mass : Math.max(heaviest, mass);
+					if (ceiling != null && mass > ceiling)
+						continue;
+					min = min == null ? mass : Math.min(min, mass);
+					max = max == null ? mass : Math.max(max, mass);
+				}
+			}
+			//seen lighter than any outfit allows (damaged data or a hull change): fall back to the hull alone
+			if (min == null)
+				min = max = hull.mass;
+			return { min: min, max: max, ruledOut: heaviest > max };
+		},
+
+		/**
+		 * Html rows below the mass column: the lightest mass seen, the lightest and heaviest empty mass the ship can have,
+		 * and the fuel, cargo and ammo it carries at its latest mass for each
+		 * @param current	latest mass shown in the column, null if none
+		 */
+		massBoundsHtml: function (listed, live, current) {
+			var ship = listed || live;
+			if (!ship)
+				return "";
+			var seen = this.getLightestSeenMass(listed, live);
+			var bounds = this.getEmptyMassBounds(ship, seen);
+			if (!bounds)
+				return "";
+			var load = current != null ? current : seen;
+			var kt = function (v) { return v != null ? v + " kt" : "?"; };
+			var row = function (label, value, title) {
+				return "<div title='" + title + "' style='display:flex; justify-content:space-between; gap:6px; padding:2px 0; border-bottom:solid 1px #444;'>" +
+					"<span style='color:#999;'>" + label + "</span><span style='color:#fff; white-space:nowrap;'>" + value + "</span></div>";
+			};
+			var t = this.tooltipText.bind(this);
+			return "<div class='DarkBar'>Cargo Analysis:</div>" +
+				row("Min mass seen", kt(seen), t("Lightest mass the ship was ever seen with, fuel, cargo and ammo included")) +
+				(bounds.min == bounds.max ?
+					row("Empty mass", kt(bounds.min), t(["Hull, beams and launchers, without fuel, cargo, torpedoes or fighters (engines and fighter bays weigh nothing).",
+						"Exact: the weapons are seen, or the hull has no weapon slots."])) +
+					row("Fuel/cargo/ammo", load != null ? kt(Math.max(0, load - bounds.min)) : "?", t("Fuel, cargo, torpedoes and fighters carried at " + (load != null ? load + " kt" : "its latest mass"))) :
+					row("Min empty mass", kt(bounds.min), t("Lightest the ship can weigh without fuel, cargo, torpedoes or fighters: hull and the beams and launchers seen, none where not seen")) +
+					row("Max empty mass", kt(bounds.max), t(["Heaviest the ship can weigh without fuel, cargo, torpedoes or fighters: hull and the heaviest beams and launchers not seen" +
+						(seen != null ? ", no heavier than its lightest mass seen (" + seen + " kt)" : ""),
+						bounds.ruledOut ? "Heavier outfits are ruled out by that mass." : ""].filter(Boolean))) +
+					row("Min fuel/cargo/ammo", load != null ? kt(Math.max(0, load - bounds.max)) : "?", t("Fuel, cargo, torpedoes and fighters carried at " + (load != null ? load + " kt" : "its latest mass") + " if the ship has its max empty mass")) +
+					row("Max fuel/cargo/ammo", load != null ? kt(Math.max(0, load - bounds.min)) : "?", t("Fuel, cargo, torpedoes and fighters carried at " + (load != null ? load + " kt" : "its latest mass") + " if the ship has its min empty mass")));
 		},
 
 		/**
@@ -5698,6 +5863,20 @@ function wrapper() { // wrapper for injection
 	// register your plugin with NU
 	vgap.registerPlugin(enemyShipListPlugin, "enemyShipListPlugin");
 
+
+	/**
+	 * The host rebuilds the planets/starships/starbases group of the dashboard menu when its counts change,
+	 * which would drop the Alien Ships item: add it back each time.
+	 */
+	if (typeof vgapDashboard != "undefined" && vgapDashboard.prototype.updateSummaryCounts) {
+		vgap.plugins["enemyShipListPlugin"].oldUpdateSummaryCounts = vgapDashboard.prototype.updateSummaryCounts;
+
+		vgapDashboard.prototype.updateSummaryCounts = function () {
+			vgap.plugins["enemyShipListPlugin"].oldUpdateSummaryCounts.apply(this, arguments);
+			if ($("#DashboardMenu").length)
+				vgap.plugins["enemyShipListPlugin"].addDashboardMenuItem();
+		};
+	}
 
 	vgap.plugins["enemyShipListPlugin"].oldClearTools = vgapMap.prototype.clearTools;
 
