@@ -3812,7 +3812,7 @@ function wrapper() { // wrapper for injection
 			if (changed > 0)
 				this.saveEnemyShipList();
 		},
-		massHistoryWidth: 110,	//width added to the hull info popup for the mass column
+		massHistoryWidth: 200,	//width added to the hull info popup for the mass column
 
 		/**
 		 * Add a column with the mass of the last massHistoryTurns turns to the right of the hull info popup, when it is
@@ -3863,8 +3863,103 @@ function wrapper() { // wrapper for injection
 				if (mass != null)
 					prev = mass;
 			}
-			return "<div style='flex:0 0 " + (this.massHistoryWidth - 20) + "px; cursor:help;' title='" + this.tooltipText(transit.summary) + "'>" +
-				"<div class='DarkBar'>Mass:</div>" + cells + "</div>";
+			return "<div style='flex:0 0 " + (this.massHistoryWidth - 20) + "px; cursor:help;'>" +
+				"<div title='" + this.tooltipText(transit.summary) + "'><div class='DarkBar'>Mass:</div>" + cells + "</div>" +
+				this.massBoundsHtml(listed, live, prev) + "</div>";
+		},
+
+		/**
+		 * Lightest mass a ship was seen with: its lightest mass kept, every mass in its history and its mass this turn
+		 * @return 		kt, null if never seen with a mass
+		 */
+		getLightestSeenMass: function (listed, live) {
+			var min = listed ? this.getMinSeenMass(listed) : null;
+			var history = (listed && listed.history) || {};
+			for (var key in history) {
+				if (history[key].m > 0)
+					min = min == null ? history[key].m : Math.min(min, history[key].m);
+			}
+			if (live && live.mass > 0 && !this.isPredictedTurn())
+				min = min == null ? live.mass : Math.min(min, live.mass);
+			return min;
+		},
+
+		/**
+		 * Lightest and heaviest empty mass (hull, beams and launchers, no fuel, cargo or ammo) a ship can have, where it
+		 * can weigh no more than the lightest mass it was seen with: beams and launchers not seen are tried with every
+		 * kind and count, and the outfits heavier than that mass are ruled out
+		 * @param ceiling	lightest mass seen, null for no limit
+		 * @return 		{min, max, ruledOut (true if heavier outfits were ruled out)}, null if the hull is unknown
+		 */
+		getEmptyMassBounds: function (ship, ceiling) {
+			var hull = vgap.getHull(ship.hullid);
+			if (!hull)
+				return null;
+			//the possible masses of one kind of weapon slot: as seen, else none up to every slot of any kind
+			var slotMasses = function (slots, id, count, lookup, list) {
+				if (!(slots > 0))
+					return [0];
+				var item = id > 0 && count > 0 ? lookup(id) : null;
+				if (item)
+					return [item.mass * count];
+				var masses = { 0: true };
+				for (var i = 0; i < list.length; i++) {
+					for (var n = 1; n <= slots; n++)
+						masses[(list[i].mass || 0) * n] = true;
+				}
+				return Object.keys(masses).map(Number);
+			};
+			var beams = slotMasses(hull.beams, parseInt(ship.beamid, 10), parseInt(ship.beams, 10), function (id) { return vgap.getBeam(id); }, vgap.beams || []);
+			var tubes = slotMasses(hull.launchers, parseInt(ship.torpedoid, 10), parseInt(ship.torps, 10), function (id) { return vgap.getTorpedo(id); }, vgap.torpedos || []);
+			var min = null, max = null, heaviest = null;
+			for (var b = 0; b < beams.length; b++) {
+				for (var t = 0; t < tubes.length; t++) {
+					var mass = hull.mass + beams[b] + tubes[t];
+					heaviest = heaviest == null ? mass : Math.max(heaviest, mass);
+					if (ceiling != null && mass > ceiling)
+						continue;
+					min = min == null ? mass : Math.min(min, mass);
+					max = max == null ? mass : Math.max(max, mass);
+				}
+			}
+			//seen lighter than any outfit allows (damaged data or a hull change): fall back to the hull alone
+			if (min == null)
+				min = max = hull.mass;
+			return { min: min, max: max, ruledOut: heaviest > max };
+		},
+
+		/**
+		 * Html rows below the mass column: the lightest mass seen, the lightest and heaviest empty mass the ship can have,
+		 * and the fuel, cargo and ammo it carries at its latest mass for each
+		 * @param current	latest mass shown in the column, null if none
+		 */
+		massBoundsHtml: function (listed, live, current) {
+			var ship = listed || live;
+			if (!ship)
+				return "";
+			var seen = this.getLightestSeenMass(listed, live);
+			var bounds = this.getEmptyMassBounds(ship, seen);
+			if (!bounds)
+				return "";
+			var load = current != null ? current : seen;
+			var kt = function (v) { return v != null ? v + " kt" : "?"; };
+			var row = function (label, value, title) {
+				return "<div title='" + title + "' style='display:flex; justify-content:space-between; gap:6px; padding:2px 0; border-bottom:solid 1px #444;'>" +
+					"<span style='color:#999;'>" + label + "</span><span style='color:#fff; white-space:nowrap;'>" + value + "</span></div>";
+			};
+			var t = this.tooltipText.bind(this);
+			return "<div class='DarkBar' style='margin-top:6px;'>Cargo Analysis:</div>" +
+				row("Min mass seen", kt(seen), t("Lightest mass the ship was ever seen with, fuel, cargo and ammo included")) +
+				(bounds.min == bounds.max ?
+					row("Empty mass", kt(bounds.min), t(["Hull, beams and launchers, without fuel, cargo, torpedoes or fighters (engines and fighter bays weigh nothing).",
+						"Exact: the weapons are seen, or the hull has no weapon slots."])) +
+					row("Fuel/cargo/ammo", load != null ? kt(Math.max(0, load - bounds.min)) : "?", t("Fuel, cargo, torpedoes and fighters carried at " + (load != null ? load + " kt" : "its latest mass"))) :
+					row("Min empty mass", kt(bounds.min), t("Lightest the ship can weigh without fuel, cargo, torpedoes or fighters: hull and the beams and launchers seen, none where not seen")) +
+					row("Max empty mass", kt(bounds.max), t(["Heaviest the ship can weigh without fuel, cargo, torpedoes or fighters: hull and the heaviest beams and launchers not seen" +
+						(seen != null ? ", no heavier than its lightest mass seen (" + seen + " kt)" : ""),
+						bounds.ruledOut ? "Heavier outfits are ruled out by that mass." : ""].filter(Boolean))) +
+					row("Min fuel/cargo/ammo", load != null ? kt(Math.max(0, load - bounds.max)) : "?", t("Fuel, cargo, torpedoes and fighters carried at " + (load != null ? load + " kt" : "its latest mass") + " if the ship has its max empty mass")) +
+					row("Max fuel/cargo/ammo", load != null ? kt(Math.max(0, load - bounds.min)) : "?", t("Fuel, cargo, torpedoes and fighters carried at " + (load != null ? load + " kt" : "its latest mass") + " if the ship has its min empty mass")));
 		},
 
 		/**
